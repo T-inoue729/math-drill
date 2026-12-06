@@ -47,6 +47,8 @@ h2{font-size:15px;margin:18px 0 8px;color:var(--muted)}
  <input type="search" id="q" placeholder="単元をさがす（例：ベクトル、確率、微分）" aria-label="単元をさがす">
  <div id="list"></div>
  <div class="tools"><button class="btn" id="save">この科目をオフライン用に保存</button><span id="msg"></span></div>
+ <div class="tools"><button class="btn" id="exp">学習記録を書き出す</button><button class="btn" id="imp">学習記録を読み込む</button></div>
+ <div id="bk" hidden style="margin-top:10px"><div id="bkh" style="font-size:13px;color:var(--muted);margin-bottom:6px"></div><textarea id="bkt" rows="5" style="width:100%;font:12px monospace;padding:8px;border:1.5px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)"></textarea><div class="tools" style="margin-top:8px"><button class="btn" id="bkok"></button><button class="btn" id="bkx">閉じる</button><span id="bkm"></span></div></div>
 </div>
 <script src="drills.js"></script>
 <script>
@@ -55,6 +57,8 @@ const LS=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){retu
 const setLS=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
 let grp=LS('mathdrill-tab','1A'), recent=LS('mathdrill-recent',[]), offline=new Set();
 const done=d=>{const p=LS(d.key,{});return Object.values(p).filter(x=>x&&x.c&&x.s&&x.r==='ok').length};
+const KN={'〇':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+const nz=t=>t.normalize('NFKC').toLowerCase().replace(/[〇一二三四五六七八九]/g,c=>KN[c]).replace(/[\u30a1-\u30f6]/g,c=>String.fromCharCode(c.charCodeAt(0)-96));
 const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function card(d){const n=Math.min(done(d),d.total);
  return `<a class="card" href="${d.dir}.html" data-dir="${d.dir}"><div class="ch">${esc(d.ch)}</div><div class="rng">${d.rng}（${d.total}問）</div>
@@ -64,7 +68,7 @@ function render(){
  const all=window.DRILLS;
  $('tabs').innerHTML=GROUPS.map(g=>`<button class="tab" data-g="${g.id}" aria-pressed="${!q&&g.id===grp}">${g.name}<small>${all.filter(d=>d.g===g.id).length}</small></button>`).join('');
  let h='';
- if(q){const r=all.filter(d=>(d.ch+d.rng).includes(q));h=r.length?`<div class="grid">${r.map(card).join('')}</div>`:'<div class="empty">見つかりませんでした</div>';}
+ if(q){const qs=nz(q).split(/\s+/).filter(Boolean);const r=all.filter(d=>{const h=nz(d.ch+' '+d.rng+' '+(d.kw||''));return qs.every(t=>h.includes(t));});h=r.length?`<div class="grid">${r.map(card).join('')}</div>`:'<div class="empty">見つかりませんでした</div>';}
  else{
   const rc=recent.map(k=>all.find(d=>d.dir===k)).filter(Boolean).slice(0,3);
   if(rc.length)h+=`<h2>最近使った</h2><div class="grid">${rc.map(card).join('')}</div>`;
@@ -86,6 +90,27 @@ $('save').onclick=async()=>{
  for(const d of list){$('msg').textContent=`保存中… ${i+1} / ${list.length}（${d.ch}）`;
   try{const r=await fetch(d.dir+".html",{cache:'reload'});if(r.ok){await c.put(d.dir+".html",r);offline.add(d.dir);}}catch(e){}i++;}
  btn.disabled=false;$('msg').textContent=list.every(d=>offline.has(d.dir))?'保存しました。ネットなしでも使えます。':'一部保存できませんでした。通信のよい所でもう一度どうぞ。';render();};
+
+/* 学習記録の書き出し／読み込み（機種変更・ブラウザ初期化の備え） */
+const b64e=o=>btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+const b64d=t=>JSON.parse(decodeURIComponent(escape(atob(t.replace(/\s+/g,'')))));
+let bkMode='';
+function bkOpen(m){bkMode=m;$('bk').hidden=false;$('bkm').textContent='';
+ if(m==='exp'){const o={app:'math-drill',v:1,d:{}};for(const d of DRILLS){const p=LS(d.key,null);if(p&&Object.keys(p).length)o.d[d.key]=p;}
+  $('bkh').textContent='下の文字列を全部コピーして、メモ・メール・LINEのKeepメモなどに保存してください。新しい端末で「読み込む」に貼り付けると、記録が戻ります。';
+  $('bkt').value=b64e(o);$('bkt').readOnly=true;$('bkok').textContent='コピーする';$('bkt').select();}
+ else{$('bkh').textContent='書き出した文字列をここに貼り付けて「読み込む」を押してください。この端末の記録は消さず、「できた」の多い方を残して合わせます。';
+  $('bkt').value='';$('bkt').readOnly=false;$('bkok').textContent='読み込む';}
+ $('bk').scrollIntoView({block:'nearest'});}
+$('exp').onclick=()=>bkOpen('exp');$('imp').onclick=()=>bkOpen('imp');$('bkx').onclick=()=>{$('bk').hidden=true;};
+$('bkok').onclick=async()=>{
+ if(bkMode==='exp'){try{await navigator.clipboard.writeText($('bkt').value);$('bkm').textContent='コピーしました';}catch(e){$('bkt').select();$('bkm').textContent='選択しました。コピーしてください';}return;}
+ let o;try{o=b64d($('bkt').value);if(o.app!=='math-drill'||!o.d)throw 0;}catch(e){$('bkm').textContent='読み込めません。文字列が途中で切れていないか確認してください。';return;}
+ let n=0;for(const d of DRILLS){const inc=o.d[d.key];if(!inc)continue;const cur=LS(d.key,{});
+  for(const id of Object.keys(inc)){const a=cur[id],b=inc[id],ok=x=>x&&x.c&&x.s&&x.r==='ok';
+   if(!a||(ok(b)&&!ok(a))){cur[id]=b;n++;}}
+  setLS(d.key,cur);}
+ $('bkm').textContent=n?`${n}問分の記録を読み込みました`:'新しく追加する記録はありませんでした';render();};
 render();scan();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){navigator.serviceWorker.register('sw.js').then(()=>setTimeout(scan,1500)).catch(()=>{});}
 </script></body></html>
